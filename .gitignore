@@ -1,7 +1,5 @@
-vim/autoload
-vim/Session.vim
+fonts/.uuid
+vim/autoload/plug.vim
+vim/plugged*/
 vim/.netrwhist
-vim/bundle/*
-vim/eclim
-vim/init.vim
-vim/plugin/eclim.vim
+vim/Session.vim

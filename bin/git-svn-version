@@ -1,3 +1,0 @@
-#!/bin/sh
-
-git log --grep='^git-svn-id:' | head -n 1 | cut -d' ' -f2
