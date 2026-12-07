@@ -119,12 +119,25 @@ assert_eq "$ssh_out" "TERM=xterm-kitty" "zprofile SSH preserves TERM and emits n
 # Suite 3: Tmux 3.x, cpu.sh, mem.sh (Linux + macOS fixtures), clip-* -b
 # ---------------------------------------------------------------------------
 TMUX_HOME="${TMP_ROOT}/tmux_home"
-mkdir -p "${TMUX_HOME}/.config" "${TMUX_HOME}/.local/share" "${TMUX_HOME}/.local/state" "${TMUX_HOME}/.cache"
+mkdir -p "${TMUX_HOME}/.config" "${TMUX_HOME}/.local/share" "${TMUX_HOME}/.local/state" "${TMUX_HOME}/.cache" "${TMUX_HOME}/.tmux"
 ln -s "$RC_DIR" "${TMUX_HOME}/.rc"
 ln -s "${RC_DIR}/tmux.rc" "${TMUX_HOME}/.tmux.conf"
+if [ -d "${HOME}/.tmux/plugins" ]; then
+  ln -s "${HOME}/.tmux/plugins" "${TMUX_HOME}/.tmux/plugins"
+fi
 
-env -u TMUX HOME="$TMUX_HOME" XDG_CONFIG_HOME="${TMUX_HOME}/.config" TMUX_TAB_COLOR="#FF5500" \
-  tmux -S "${TMP_ROOT}/tmux.sock" -f "${TMUX_HOME}/.tmux.conf" new-session -d -s verify -n w1
+TMUX_WL_MOCK="${TMP_ROOT}/tmux_wl_mock"
+mkdir -p "$TMUX_WL_MOCK"
+cat > "${TMUX_WL_MOCK}/wl-copy" <<EOF
+#!/bin/sh
+cat > "${TMP_ROOT}/tmux_copied.txt"
+printf '%s\n' "\$*" > "${TMP_ROOT}/tmux_copy_args.txt"
+EOF
+chmod +x "${TMUX_WL_MOCK}/wl-copy"
+
+env -u TMUX HOME="$TMUX_HOME" XDG_CONFIG_HOME="${TMUX_HOME}/.config" \
+  PATH="${TMUX_WL_MOCK}:${PATH}" WAYLAND_DISPLAY=wayland-1 TMUX_TAB_COLOR="#FF5500" \
+  tmux -S "${TMP_ROOT}/tmux.sock" -f "${TMUX_HOME}/.tmux.conf" new-session -d -s verify -n w1 /bin/sh
 assert_eq "$(env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" show-options -g mouse)" "mouse on" "tmux mouse on"
 assert_eq "$(env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" show-options -g default-terminal)" "default-terminal tmux-256color" "tmux default-terminal"
 assert_eq "$(env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" show-options -s escape-time)" "escape-time 10" "tmux escape-time 10"
@@ -133,12 +146,64 @@ assert_eq "$(env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" show-options -g @tab_co
 env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" list-keys -T prefix | grep -q 'C-s.*choose-tree' && pass "tmux C-s choose-tree intact" || fail "tmux C-s missing"
 env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" list-keys -T prefix | grep -q 'C-r.*source-file' && pass "tmux C-r reload intact" || fail "tmux C-r missing"
 
+# Regression check: tmux-copycat must not double-escape copy-mode-vi y
+env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" list-keys -T copy-mode-vi y | grep -q 'copy-pipe-and-cancel' \
+  && pass "tmux copy-mode-vi y preserves copy-pipe-and-cancel after TPM" \
+  || fail "tmux copy-mode-vi y clobbered by TPM/copycat"
+
+# Functional copy-mode-vi y -> clip-copy -b test via headless PTY client
+sleep 0.2
+env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" send-keys -t verify:1 "echo COPYCAT_OK" C-m
+sleep 0.2
+python3 - "${TMP_ROOT}/tmux.sock" <<'PY'
+import os, pty, select, subprocess, sys, time, tty
+sock = sys.argv[1]
+master, slave = pty.openpty()
+tty.setraw(slave)
+env = dict(os.environ)
+env.pop("TMUX", None)
+env["TERM"] = "xterm-256color"
+env["WAYLAND_DISPLAY"] = "wayland-1"
+proc = subprocess.Popen(
+    ["tmux", "-S", sock, "attach-session", "-t", "verify"],
+    stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True,
+)
+os.close(slave)
+time.sleep(0.3)
+os.write(master, b"\x11[k0v$y")
+deadline = time.time() + 1.5
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.05)
+    if r:
+        try:
+            os.read(master, 4096)
+        except OSError:
+            break
+proc.terminate()
+proc.wait(timeout=2)
+os.close(master)
+PY
+if [ -f "${TMP_ROOT}/tmux_copied.txt" ] && grep -q 'COPYCAT_OK' "${TMP_ROOT}/tmux_copied.txt"; then
+  pass "tmux copy-mode-vi y copies to system clipboard with TPM/copycat loaded"
+else
+  fail "tmux copy-mode-vi y failed to copy to system clipboard"
+fi
+
+# 1-window M-h no-op
+env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" if-shell -t verify:1 -F '#{>:#{session_windows},1}' 'if-shell -t verify:1 -F "#{==:#{window_index},1}" "move-window -t 999 ; move-window -r" "swap-window -d -t -1"'
+assert_eq "$(env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" list-windows -t verify -F '#{window_index}:#{window_name}')" "1:w1" "tmux M-h 1-window no-op"
+
+# 3-window M-l and M-h wrap
 env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" new-window -t verify -n w2
 env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" new-window -t verify -n w3
 env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" select-window -t verify:3
 env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" if-shell -t verify:3 -F '#{>:#{session_windows},1}' 'if-shell -t verify:3 -F "#{==:#{window_index},#{session_windows}}" "move-window -t 0 ; move-window -r" "swap-window -d -t +1"'
 w_wrap="$(env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" list-windows -t verify -F '#{window_index}:#{window_name}' | tr '\n' ' ')"
 assert_eq "$w_wrap" "1:w3 2:w1 3:w2 " "tmux M-l wraps window 3 to 1"
+env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" select-window -t verify:1
+env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" if-shell -t verify:1 -F '#{>:#{session_windows},1}' 'if-shell -t verify:1 -F "#{==:#{window_index},1}" "move-window -t 999 ; move-window -r" "swap-window -d -t -1"'
+w_wrap_h="$(env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" list-windows -t verify -F '#{window_index}:#{window_name}' | tr '\n' ' ')"
+assert_eq "$w_wrap_h" "1:w1 2:w2 3:w3 " "tmux M-h wraps window 1 to 3"
 env -u TMUX tmux -S "${TMP_ROOT}/tmux.sock" kill-server
 
 # cpu.sh speed & isolation (never touches /tmp)
@@ -288,9 +353,11 @@ for ext in cpp hs java py rs ts tex; do
   fi
 done
 
-env HOME="$VIM_TEST_HOME" vim --not-a-term -c "e ${TMP_ROOT}/test.cpp" \
-  -c 'redir => m | silent messages | redir END | if m =~# "Error\\|E[0-9]" | cquit | endif | qall!' </dev/null >/dev/null 2>&1 \
-  && pass "vim silent open .cpp" || fail "vim error on .cpp"
+for ext in cpp hs java py rs ts tex; do
+  env HOME="$VIM_TEST_HOME" vim --not-a-term -c "e ${TMP_ROOT}/test.${ext}" \
+    -c 'redir => m | silent messages | redir END | if m =~# "Error\\|E[0-9]" | cquit | endif | qall!' </dev/null >/dev/null 2>&1 \
+    && pass "vim silent open .${ext}" || fail "vim error on .${ext}"
+done
 
 term_apple="$(
   env HOME="$VIM_TEST_HOME" XDG_CONFIG_HOME="${VIM_TEST_HOME}/.config" TERM_PROGRAM=Apple_Terminal \

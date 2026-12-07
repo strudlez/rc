@@ -105,7 +105,6 @@ bind-key C-r source-file "$HOME/.tmux.conf" \; display-message "Reloaded ~/.tmux
 setw -g mode-keys vi
 bind-key -T copy-mode-vi v send-keys -X begin-selection
 bind-key -T copy-mode-vi V send-keys -X rectangle-toggle
-bind-key -T copy-mode-vi y send-keys -X copy-pipe-and-cancel '"$HOME/.rc/bin/clip-copy" -b 2>/dev/null || true'
 bind-key -T copy-mode-vi Escape send-keys -X cancel
 
 bind-key y   run-shell 'tmux show-buffer | "$HOME/.rc/bin/clip-copy" 2>/dev/null; tmux show-buffer | "$HOME/.rc/bin/clip-copy" -b 2>/dev/null || true'
@@ -123,6 +122,9 @@ set -g @plugin 'tmux-plugins/tmux-resurrect'
 set -g @plugin 'tmux-plugins/tmux-copycat'
 
 if-shell '[ -x "$HOME/.rc/submodules/tpm/tpm" ]' 'run-shell "$HOME/.rc/submodules/tpm/tpm"'
+
+# Re-apply after TPM so tmux-copycat cannot double-escape copy-pipe-and-cancel quotes
+bind-key -T copy-mode-vi y send-keys -X copy-pipe-and-cancel '"$HOME/.rc/bin/clip-copy" -b 2>/dev/null || true'
 
 # Host-local overrides last
 if-shell '[ -f "$HOME/.tmux.conf.local" ]' 'source-file "$HOME/.tmux.conf.local"'
