@@ -1,6 +1,40 @@
 #!/bin/sh
-if [ $IS_OSX ]; then
-  reattach-to-user-namespace pbcopy
-else
-  xsel -i $@
+set -eu
+
+use_clipboard=0
+for arg in "$@"; do
+  case "$arg" in
+    -b) use_clipboard=1 ;;
+  esac
+done
+
+if [ "$(uname -s)" = "Darwin" ]; then
+  exec pbcopy
 fi
+
+if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
+  if [ "$use_clipboard" -eq 1 ]; then
+    exec wl-copy
+  else
+    exec wl-copy --primary
+  fi
+fi
+
+if command -v xsel >/dev/null 2>&1; then
+  if [ "$use_clipboard" -eq 1 ]; then
+    exec xsel -i -b
+  else
+    exec xsel -i
+  fi
+fi
+
+if command -v xclip >/dev/null 2>&1; then
+  if [ "$use_clipboard" -eq 1 ]; then
+    exec xclip -in -selection clipboard
+  else
+    exec xclip -in -selection primary
+  fi
+fi
+
+printf '%s\n' "clip-copy: no supported clipboard utility found" >&2
+exit 1

@@ -1,44 +1,53 @@
-set -s escape-time 0
-# 1 index tabs, because 2 is next to 1, not 0
+# Core server & session options (tmux >= 3.0)
+set -s escape-time 10
+set -s set-clipboard on
+set -g default-terminal "tmux-256color"
+set -ag terminal-overrides ",*256col*:Tc,alacritty:Tc,xterm-kitty:Tc,xterm-ghostty:Tc"
+set -g mouse on
+set -g focus-events on
 set -g base-index 1
+setw -g pane-base-index 1
+set -g renumber-windows on
+set -g history-limit 50000
+set -g bell-action any
+setw -g aggressive-resize on
+set -g default-command "${SHELL}"
 
-# Status
-set-option -g status on
-set-option -g status-interval 1
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0` -lt 202" 'set-option -g status-utf8 on'
-set-option -g status-justify "left"
-set-option -g status-right-length 90
-set-option -g status-bg "#222222"
-set-option -g status-fg "white"
-# Bold tab names on system bell (I have a system bell in my prompt)
-set-window-option -g window-status-bell-style bold
-# Fancy ASCII blocks
-set-option -g window-status-format "#[fg=#333333,bg=#333333] #[fg=white]#I#[fg=#333333,bg=#222222]▌#[fg=white]#W "
-set -g window-status-current-format "#[fg=#555555,bg=#555555] #[fg=white]#I#($RCDIR/tmux/color.sh fg)▐#[fg=#111111]#($RCDIR/tmux/color.sh bg)#W "
-# Show some system info
-set -g status-right '#[fg=#888888] CPU:#($RCDIR/tmux/cpu.sh)%% Mem:#($RCDIR/tmux/mem.sh) #[fg=#8899AA]#($RCDIR/tmux/time.sh)'
+# Status bar
+set -g status on
+set -g status-interval 5
+set -g status-justify left
 set -g status-left ''
+set -g status-right-length 90
+set -g status-style "bg=#222222,fg=white"
+setw -g window-status-bell-style bold
 
-# Ctrl+Q for prefix
+set -g @tab_color "#11AADD"
+%if "#{!=:#{TMUX_TAB_COLOR},}"
+set -gF @tab_color "#{TMUX_TAB_COLOR}"
+%endif
+
+set -g window-status-format "#[fg=#333333,bg=#333333] #[fg=white]#I#[fg=#333333,bg=#222222]▌#[fg=white]#W "
+set -g window-status-current-format "#[fg=#555555,bg=#555555] #[fg=white]#I#{E:#[fg=#{@tab_color}]▐#[fg=#111111,bg=#{@tab_color}]}#W "
+set -g status-right '#[fg=#888888] CPU:#($HOME/.rc/tmux/cpu.sh)%% Mem:#($HOME/.rc/tmux/mem.sh) #[fg=#8899AA]%H:%M'
+
+# Ctrl+Q prefix
 unbind-key -n C-a
 unbind-key -n C-b
 unbind-key C-a
 unbind-key C-b
 unbind-key a
-set -g prefix ^Q
-set -g prefix2 ^Q
+set -g prefix C-q
 bind-key q send-prefix
+bind-key C-q last-window
 
 # Alt jk for moving between tabs
 bind-key -n M-j next-window
 bind-key -n M-k previous-window
 
-# Alt hl to swap tabs
-bind-key -n M-h run-shell 'if tmux list-windows | head -n 1 | grep -g active ; then tmux move-window -t 999 \; move window -r \; refresh-client -S ; else tmux swap-window -d -t -1 ; fi'
-bind-key -n M-l run-shell 'if tmux list-windows | tail -n 1 | grep -g active ; then tmux move-window -t 0   \; move window -r \; refresh-client -S ; else tmux swap-window -d -t +1 ; fi'
-
-# Renumber tabs on close
-set -g renumber-windows on
+# Alt hl to swap tabs (with edge wrap)
+bind-key -n M-h if-shell -F '#{>:#{session_windows},1}' 'if-shell -F "#{==:#{window_index},1}" "move-window -t 999 ; move-window -r ; refresh-client -S" "swap-window -d -t -1"'
+bind-key -n M-l if-shell -F '#{>:#{session_windows},1}' 'if-shell -F "#{==:#{window_index},#{session_windows}}" "move-window -t 0 ; move-window -r ; refresh-client -S" "swap-window -d -t +1"'
 
 # Browser style tab select
 bind-key -n M-1 select-window -t :1
@@ -52,27 +61,26 @@ bind-key -n M-8 select-window -t :8
 bind-key -n M-9 select-window -t :9
 bind-key -n M-0 select-window -t :10
 
-# Resize panes with alt+arrow keys
-bind-key -n M-Left resize-pane -L
+# Resize panes
+bind-key -n M-Left  resize-pane -L
 bind-key -n M-Right resize-pane -R
-bind-key -n M-Up resize-pane -U
-bind-key -n M-Down resize-pane -D
-bind-key -n C-Left resize-pane -L
+bind-key -n M-Up    resize-pane -U
+bind-key -n M-Down  resize-pane -D
+bind-key -n C-Left  resize-pane -L
 bind-key -n C-Right resize-pane -R
-bind-key -n C-Up resize-pane -U
-bind-key -n C-Down resize-pane -D
-bind-key C-Left resize-pane -L 5
+bind-key -n C-Up    resize-pane -U
+bind-key -n C-Down  resize-pane -D
+bind-key C-Left  resize-pane -L 5
 bind-key C-Right resize-pane -R 5
-bind-key C-Up resize-pane -U 5
-bind-key C-Down resize-pane -D 5
+bind-key C-Up    resize-pane -U 5
+bind-key C-Down  resize-pane -D 5
 
-# Vim style move
+# Vim style pane & window navigation
 bind-key k select-pane -U
 bind-key j select-pane -D
 bind-key h select-pane -L
 bind-key l select-pane -R
 
-# <prefix> Ctrl-w/e should be the same as <prefix> w/e
 bind-key C-c new-window -c "#{pane_current_path}"
 bind-key C-p previous-window
 bind-key C-n next-window
@@ -82,67 +90,39 @@ bind-key C-h select-pane -L
 bind-key C-l select-pane -R
 bind-key C-s choose-tree
 
-# Kill stuff
-bind-key x confirm-before kill-pane
-bind-key X confirm-before kill-window
-# Reload conf
-bind-key C-r source-file $HOME/.tmux.conf
-
-# X clipboard hacks
-bind y run "tmux show-buffer | clip-copy; tmux show-buffer | clip-copy -b"
-bind p run "tmux set-buffer -- \"$(clip-paste);\"; tmux paste-buffer"
-bind C-v run "tmux set-buffer -- \"$(clip-paste -b);\"; tmux paste-buffer"
-
-# Vim copy mode
-set-window-option -g mode-keys vi
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0  | sed 's/[a-z]//'` -lt 205" 'bind-key -t vi-copy 'v' begin-selection'
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0  | sed 's/[a-z]//'` -lt 205" 'bind-key -t vi-copy 'y' copy-selection'
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0  | sed 's/[a-z]//'` -lt 205" 'bind -t vi-copy Escape cancel'
-
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0  | sed 's/[a-z]//'` -ge 205" 'bind-key -Tcopy-mode-vi 'v' send -X begin-selection'
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0  | sed 's/[a-z]//'` -ge 205" 'bind-key -Tcopy-mode-vi 'y' send -X copy-selection'
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0  | sed 's/[a-z]//'` -ge 205" 'bind-key -Tcopy-mode-vi Escape send -X cancel'
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0  | sed 's/[a-z]//'` -ge 205" 'bind-key -Tcopy-mode-vi V send -X rectangle-toggle'
-
-# Saner split window shortcuts
+# Splits & new windows preserving cwd
 bind-key % split-window -h -c "#{pane_current_path}"
 bind-key | split-window -h -c "#{pane_current_path}"
 bind-key _ split-window -v -c "#{pane_current_path}"
-
-# Keep path when opening a new tab
 bind-key c new-window -c "#{pane_current_path}"
 
-# mouse mode
-# Tmux changed mouse settings in version 2.1
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0 | sed 's/[a-z]//'` -lt 201" \
-  'set -g mode-mouse on ; setw -g mouse-select-window on ; setw -g mouse-select-pane on'
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0 | sed 's/[a-z]//'` -eq 201" \
- 'set -g mouse-utf8 on'
-if-shell "test `tmux -V | cut -d' ' -f2 | tr . 0 | sed 's/[a-z]//'` -ge 201" \
- 'set -g mouse on ; bind -n WheelUpPane if-shell -F -t = "#{mouse_any_flag}" "send-keys -M" "if -Ft= \"#{pane_in_mode}\" \"send-keys -M\" \"select-pane -t=; copy-mode -e; send-keys -M\""; bind -n WheelDownPane select-pane -t= \; send-keys -M'
-# more stuff
-set-option -g bell-action any
-set -g default-terminal "screen"
-set -g terminal-overrides 'xterm*:smcup@:rmcup@'
-set -g default-command $SHELL
-set -g history-limit 5000
-setw -g aggressive-resize on
+# Kill & reload
+bind-key x confirm-before kill-pane
+bind-key X confirm-before kill-window
+bind-key C-r source-file "$HOME/.tmux.conf" \; display-message "Reloaded ~/.tmux.conf"
 
-# List of plugins
-set -g @tpm_plugins "              \
-  tmux-plugins/tpm                 \
-  tmux-plugins/tmux-sensible       \
-  tmux-plugins/tmux-resurrect      \
-  tmux-plugins/tmux-yank           \
-  tmux-plugins/tmux-copycat        \
-"
-# initializes TMUX plugin manager
-run-shell $HOME/.rc/submodules/tpm/tpm
+# Vi copy mode & portable clipboard
+setw -g mode-keys vi
+bind-key -T copy-mode-vi v send-keys -X begin-selection
+bind-key -T copy-mode-vi V send-keys -X rectangle-toggle
+bind-key -T copy-mode-vi y send-keys -X copy-pipe-and-cancel '"$HOME/.rc/bin/clip-copy" -b 2>/dev/null || true'
+bind-key -T copy-mode-vi Escape send-keys -X cancel
 
-bind-key C-q last-window
+bind-key y   run-shell 'tmux show-buffer | "$HOME/.rc/bin/clip-copy" 2>/dev/null; tmux show-buffer | "$HOME/.rc/bin/clip-copy" -b 2>/dev/null || true'
+bind-key p   run-shell '"$HOME/.rc/bin/clip-paste" | tmux load-buffer - && tmux paste-buffer'
+bind-key C-v run-shell '"$HOME/.rc/bin/clip-paste" -b | tmux load-buffer - && tmux paste-buffer'
 
-# Tmux resurrect
+# Plugins (TPM) — declare options before invoking tpm
+set-environment -g TMUX_PLUGIN_MANAGER_PATH "$HOME/.tmux/plugins/"
 set -g @resurrect-save 'S'
 set -g @resurrect-restore 'R'
 set -g @resurrect-strategy-vim 'session'
 
+set -g @plugin 'tmux-plugins/tpm'
+set -g @plugin 'tmux-plugins/tmux-resurrect'
+set -g @plugin 'tmux-plugins/tmux-copycat'
+
+if-shell '[ -x "$HOME/.rc/submodules/tpm/tpm" ]' 'run-shell "$HOME/.rc/submodules/tpm/tpm"'
+
+# Host-local overrides last
+if-shell '[ -f "$HOME/.tmux.conf.local" ]' 'source-file "$HOME/.tmux.conf.local"'
