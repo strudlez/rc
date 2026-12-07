@@ -1,203 +1,298 @@
-if [[ $TERM == 'screen-256color' ]]; then
-  export TERM=screen
-fi
-if [[ `uname` == 'Darwin' ]]; then
-  if [[ $TERM == "screen" && -z $REATTACHED ]]; then
-    export REATTACHED=1
-    exec reattach-to-user-namespace -l zsh
-  fi
-  export IS_OSX=1
-fi
+[[ "$OSTYPE" == darwin* ]] && export IS_OSX=1
+
+export RCDIR="$HOME/.rc"
+export WORK_RCDIR="$HOME/.work_rc"
+
+typeset -U path PATH
 
 function upsert_path {
-  if [ "$(echo $PATH | grep $1)" = "" ]; then
-    if [ $2 = "left" ]; then
-      export PATH="$1:$PATH"
-    else
-      export PATH="$PATH:$1"
-    fi
-  elif [ $2 = "left" ] && [ -z "$(echo $PATH | grep -E '(^|:)$1:.*:/usr/bin(:|$)')" ]; then
-    export PATH="$1:$PATH"
+  [[ -n "$1" && -d "$1" ]] || return 0
+  if [[ "$2" == "left" ]]; then
+    path=("$1" ${path:#$1})
+  else
+    path+=("$1")
   fi
 }
 
-export RCDIR=$HOME/.rc
-export WORK_RCDIR=$HOME/.work_rc
-
-if [ $IS_OSX ]; then
+# PATH precedence (lowest -> highest via left-prepend)
+if [[ -n "$IS_OSX" ]]; then
   upsert_path '/usr/local/bin' left
-  upsert_path "$HOME/.cabal/bin" left
-  upsert_path $HOME/homebrew/bin left
+  upsert_path '/opt/homebrew/sbin' left
+  upsert_path '/opt/homebrew/bin' left
+  upsert_path "$HOME/homebrew/bin" left
 fi
+upsert_path "$HOME/.cabal/bin" left
+upsert_path "$HOME/.cargo/bin" left
+upsert_path "$HOME/.local/bin" left
+upsert_path "$RCDIR/bin" left
 
-if [ -d "$RCDIR/bin" ] ; then
-  upsert_path "$RCDIR/bin" left
-fi
+# Optional RVM
+export RVM_HOME="$HOME/.rvm"
+[[ -s "$RVM_HOME/scripts/rvm" ]] && source "$RVM_HOME/scripts/rvm"
 
-if [ -d "$HOME/.cabal/bin" ] ; then
-  upsert_path "$HOME/.cabal/bin" left
-fi
-
-if [ -d "$HOME/.cargo/bin" ] ; then
-  upsert_path "$HOME/.cargo/bin" left
-fi
-
-setopt autonamedirs
-
-export RVM_HOME=$HOME/.rvm
-
-# rvm!
-[[ -s "$RVM_HOME/scripts/rvm" ]] && . "$RVM_HOME/scripts/rvm"
-
-export POWERLINE_DIR=$RCDIR/powerline
-export ZSH=$RCDIR/submodules/oh-my-zsh.git
-export ZSH_THEME="fishy"
-
-#plugins=(vi-mode rvm tmux)
-plugins=(rvm tmux history-substring-search zsh-syntax-highlighting)
-
-source $RCDIR/submodules/oh-my-zsh.git/oh-my-zsh.sh
-source $RCDIR/submodules/zsh-syntax-highlighting.git/zsh-syntax-highlighting.zsh
-export PROMPT="$PROMPT%{$(echo "\a")%}"
-
-# Don't correct args inside of commands
-unsetopt correct_all
-setopt correct
-
-# Time commands that take >10s to finish
+# History & shell UX defaults
+export HISTFILE="${HISTFILE:-$HOME/.zsh_history}"
+export HISTSIZE=50000
+export SAVEHIST=50000
+export WORDCHARS=''
+export PAGER="${PAGER:-less}"
+export LESS="${LESS:--R}"
 export REPORTTIME=10
 
-# ctrl+s shouldn't freeze
-stty ixany
-stty ixoff -ixon
-
+setopt AUTO_CD
+setopt AUTO_PUSHD
+setopt PUSHD_IGNORE_DUPS
+setopt PUSHD_MINUS
+setopt AUTONAMEDIRS
+setopt EXTENDED_HISTORY
 setopt INC_APPEND_HISTORY
+setopt HIST_EXPIRE_DUPS_FIRST
+setopt HIST_IGNORE_DUPS
+setopt HIST_IGNORE_SPACE
+setopt HIST_REDUCE_BLANKS
+setopt INTERACTIVE_COMMENTS
+setopt PROMPT_SUBST
+setopt CORRECT
+unsetopt CORRECT_ALL
+unsetopt FLOW_CONTROL
 
-# vim stuff
-autoload -U edit-command-line
+if [[ -t 0 ]]; then
+  stty -ixon 2>/dev/null
+fi
+
+if [[ -n "$IS_OSX" ]]; then
+  export CLICOLOR=1
+  export LSCOLORS='Gxfxcxdxbxegedabagacad'
+elif (( $+commands[dircolors] )); then
+  eval "$(dircolors -b)"
+fi
+
+# 24h cached completion
+zmodload zsh/complist
+autoload -Uz compinit
+() {
+  setopt local_options extended_glob null_glob
+  local zcompdump="${ZDOTDIR:-$HOME}/.zcompdump-${HOST%%.*}-${ZSH_VERSION}"
+  local -a fresh=("${zcompdump}"(#qNmh-24))
+  if (( $#fresh )); then
+    compinit -C -d "$zcompdump"
+  else
+    compinit -i -d "$zcompdump"
+  fi
+}
+
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{[:lower:][:upper:]}={[:upper:][:lower:]}'
+[[ -n "$LS_COLORS" ]] && zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+
+# Fork-free inline fishy prompt + tmux bell
+autoload -Uz add-zsh-hook
+
+function _rc_collapsed_pwd {
+  local prefix rest
+  if [[ "$PWD" == "$HOME" ]]; then
+    REPLY="~"
+    return
+  elif [[ "$PWD" == "$HOME"/* ]]; then
+    prefix="~/"
+    rest="${PWD#$HOME/}"
+  elif [[ "$PWD" == "/" ]]; then
+    REPLY="/"
+    return
+  else
+    prefix="/"
+    rest="${PWD#/}"
+  fi
+
+  local -a parts=("${(@s:/:)rest}")
+  local i n=${#parts}
+  for (( i = 1; i < n; i++ )); do
+    if [[ "${parts[i]}" == .* ]]; then
+      parts[i]="${${parts[i]}[1,2]}"
+    else
+      parts[i]="${${parts[i]}[1]}"
+    fi
+  done
+  REPLY="${prefix}${(j:/:)parts}"
+}
+
+function _rc_git_branch {
+  local dir="$PWD" branch=""
+  while [[ -n "$dir" ]]; do
+    if [[ -e "$dir/.git" ]]; then
+      if (( $+commands[git] )); then
+        branch="$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null)"
+      fi
+      break
+    fi
+    [[ "$dir" == "/" ]] && break
+    dir="${dir:h}"
+  done
+  REPLY="$branch"
+}
+
+function _rc_precmd {
+  local REPLY
+  _rc_collapsed_pwd
+  psvar[1]="$REPLY"
+  _rc_git_branch
+  if [[ -n "$REPLY" ]]; then
+    psvar[2]=" $REPLY"
+  else
+    psvar[2]=""
+  fi
+}
+
+add-zsh-hook precmd _rc_precmd
+
+_rc_user_color='green'
+(( UID == 0 )) && _rc_user_color='red'
+_rc_host_color='white'
+[[ -n "$SSH_CLIENT" || -n "$SSH_TTY" ]] && _rc_host_color='yellow'
+
+PROMPT="%F{${_rc_user_color}}%n%f@%F{${_rc_host_color}}%m %F{${_rc_user_color}}%1v%f%(!.#.>) "
+PROMPT+=$'%{\a%}'
+PROMPT2='%F{red}\ %f'
+RPROMPT='%B%F{red}%(?..%?)%f%b%2v'
+unset _rc_user_color _rc_host_color
+
+# Keybindings
+bindkey -e
+
+zmodload zsh/terminfo 2>/dev/null || true
+if (( ${+terminfo[smkx]} && ${+terminfo[rmkx]} )); then
+  function _rc_zle_line_init { echoti smkx }
+  function _rc_zle_line_finish { echoti rmkx }
+  zle -N zle-line-init _rc_zle_line_init
+  zle -N zle-line-finish _rc_zle_line_finish
+fi
+
+[[ -n "${terminfo[khome]}" ]] && bindkey "${terminfo[khome]}" beginning-of-line
+[[ -n "${terminfo[kend]}" ]]  && bindkey "${terminfo[kend]}"  end-of-line
+[[ -n "${terminfo[kdch1]}" ]] && bindkey "${terminfo[kdch1]}" delete-char
+[[ -n "${terminfo[kLFT5]}" ]] && bindkey "${terminfo[kLFT5]}" backward-word
+[[ -n "${terminfo[kRIT5]}" ]] && bindkey "${terminfo[kRIT5]}" forward-word
+[[ -n "${terminfo[kcbt]}" ]]  && bindkey "${terminfo[kcbt]}"  reverse-menu-complete
+
+bindkey '^[[H'    beginning-of-line
+bindkey '^[OH'    beginning-of-line
+bindkey '^[[1~'   beginning-of-line
+bindkey '^[[F'    end-of-line
+bindkey '^[OF'    end-of-line
+bindkey '^[[4~'   end-of-line
+bindkey '^[[3~'   delete-char
+bindkey '^[[1;5D' backward-word
+bindkey '^[[1;5C' forward-word
+bindkey '^[[Z'    reverse-menu-complete
+
+autoload -Uz edit-command-line
 zle -N edit-command-line
-bindkey -M vicmd v edit-command-line
+bindkey -M vicmd 'v' edit-command-line
 bindkey '^Xe' edit-command-line
-export EDITOR="vim -X"
-
-# For tmux
-unset DBUS_SESSION_BUS_ADDRESS
-
-# other cool keyboard shortcuts
 bindkey '^Xp' push-line
+
+function rerun-with-sudo {
+  if [[ -z "$BUFFER" ]]; then
+    LBUFFER="sudo !!"
+  else
+    LBUFFER="sudo $LBUFFER"
+  fi
+  zle accept-line
+}
 zle -N rerun-with-sudo
 bindkey '^Xx' rerun-with-sudo
 
-function rerun-with-sudo  {
-  LBUFFER="sudo !!"
-  zle accept-line
-}
+# Dynamic editor
+if (( $+commands[nvim] )); then
+  alias vim='nvim'
+  export EDITOR='nvim'
+else
+  export EDITOR='vim'
+fi
+export VISUAL="$EDITOR"
 
-function get_diff_out {
-  GIT_DIFF_OUT=~/diffs/`git branch --no-color | sed -e '/^[^*]/d' -e 's/* \(.*\)/\1/'`.diff 
-}
+# Helpers & aliases
+alias -- --='popd'
 
-function git_diff {
-  get_diff_out
-  if [ "$1" = "c" ]
-  then
-    rm -f $GIT_DIFF_OUT 2> /dev/null
-    rm -f $GIT_DIFF_OUT.old 2> /dev/null
-  fi
-  cp "$GIT_DIFF_OUT" "$GIT_DIFF_OUT.old" 2> /dev/null
-  rm -f $GIT_DIFF_OUT
-  git svn-diff > $GIT_DIFF_OUT
-  if [ -e "$GIT_DIFF_OUT.old" ]
-  then
-    diff $GIT_DIFF_OUT.old $GIT_DIFF_OUT
-  else
-    cat $GIT_DIFF_OUT
-  fi
-}
-
-function -- {
-  popd
-}
-
-function tmd {
-  tmux attach-session -dt $1
-}
-
-function tm {
-  tmux attach-session -t $1
-}
-
-function suspend {
-  sudo su -c 'gnome-screensaver-command --lock && dbus-send --system --print-reply --dest="org.freedesktop.UPower" /org/freedesktop/UPower org.freedesktop.UPower.Suspend'
-}
-
-function sst {
-  svn stat --ignore-externals $@ | grep -v '^[?X]'
-}
-
-function scl {
-  cl=$1
-  shift
-  if [ $ARGC -eq 0 ]; then
-    sst --changelist $cl
-  else
-    svn $@ --changelist $cl
-  fi
-}
+function tm  { if [[ -n "$1" ]]; then tmux attach-session -t "$1"; else tmux attach-session; fi; }
+function tmd { if [[ -n "$1" ]]; then tmux attach-session -d -t "$1"; else tmux attach-session -d; fi; }
 
 function lkill {
-  kill -9 `ps | grep $1 | grep -v grep | awk '{print $1}'`
+  if [[ -z "$1" ]]; then
+    print -u2 "usage: lkill <pattern>"
+    return 1
+  fi
+  local -a pids
+  pids=(${(f)"$(ps -o pid=,args= | awk -v pat="$1" '$0 ~ pat && $0 !~ /awk|ps -o pid=/ {print $1}')"})
+  (( ${#pids} )) && kill -9 "${pids[@]}"
 }
 
-#oh-my-zsh git_prompt_info and git_prompt_status can be slow
-function git_prompt_info() {
-  ref=$(git symbolic-ref HEAD 2> /dev/null) || return
-  echo "$ZSH_THEME_GIT_PROMPT_PREFIX${ref#refs/heads/}$ZSH_THEME_GIT_PROMPT_SUFFIX"
+function htmldecode {
+  if (( $+commands[python3] )); then
+    python3 -c 'import html, sys; sys.stdout.write(html.unescape(sys.stdin.read()))'
+  else
+    perl -MHTML::Entities -pe 'HTML::Entities::decode_entities($_)'
+  fi
 }
 
-function git_prompt_status() {
+function fixgit {
+  mv "$2" "$1" && git mv "$1" "$2"
 }
 
-function htmldecode()
-{
-  perl -n -mHTML::Entities -e ' ; print HTML::Entities::decode_entities($_) ;'
-}
-
-function fixgit()
-{
-  mv $2 $1 && git mv $1 $2
-}
-
-alias lsdf='get_diff_out;cat $GIT_DIFF_OUT'
-alias rb='git svn rebase'
-alias sdf=git_diff
-alias yu='sudo apt-get update && sudo apt-get dist-upgrade'
-alias xp='echo "WM_CLASS(STRING) = \"NAME\", \"CLASS\"" && xprop | grep "WM_WINDOW_ROLE\|WM_CLASS"'
-alias todo="$HOME/software/todo.txt-cli/todo.sh"
-alias ack='ag'
-alias glo='killall gnome-session'
-alias jsonlint='python -mjson.tool'
-alias vim='nvim'
-
-if [ $IS_OSX ]; then
+if [[ -n "$IS_OSX" ]]; then
   alias ls='ls -G'
-  alias o=open
+  alias o='open'
 else
   alias ls='ls --color=auto'
-  alias o=xdg-open
-  export UBUNTU_MENUPROXY=0
+  alias o='xdg-open'
 fi
 alias ll='ls -lh'
+alias xp='echo "WM_CLASS(STRING) = \"NAME\", \"CLASS\"" && xprop | grep "WM_WINDOW_ROLE\|WM_CLASS"'
 
-if [ -d "$WORK_RCDIR" ]; then
+if (( $+commands[rg] )); then
+  alias ack='rg'
+elif (( $+commands[ag] )); then
+  alias ack='ag'
+fi
+
+if (( $+commands[python3] )); then
+  alias jsonlint='python3 -m json.tool'
+elif (( $+commands[python] )); then
+  alias jsonlint='python -m json.tool'
+fi
+
+# Work & local overrides
+if [[ -d "$WORK_RCDIR" ]]; then
   upsert_path "$WORK_RCDIR/bin" left
-  source $WORK_RCDIR/zsh.rc
+  [[ -f "$WORK_RCDIR/zsh.rc" ]] && source "$WORK_RCDIR/zsh.rc"
 else
   unset WORK_RCDIR
 fi
 
-if [ -f "$HOME/.zsh.local" ]; then
-  source $HOME/.zsh.local
+if [[ -f "$HOME/.zsh.local" ]]; then
+  source "$HOME/.zsh.local"
 fi
 
-[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
+if [[ -f "$HOME/.fzf.zsh" ]]; then
+  source "$HOME/.fzf.zsh"
+elif (( $+commands[fzf] )); then
+  _fzf_init="$(fzf --zsh 2>/dev/null)" && eval "$_fzf_init"
+  unset _fzf_init
+fi
+
+# Plugins (zsh-syntax-highlighting MUST load before zsh-history-substring-search)
+if [[ -r "$RCDIR/submodules/zsh-syntax-highlighting.git/zsh-syntax-highlighting.zsh" ]]; then
+  source "$RCDIR/submodules/zsh-syntax-highlighting.git/zsh-syntax-highlighting.zsh"
+fi
+
+if [[ -r "$RCDIR/submodules/zsh-history-substring-search.git/zsh-history-substring-search.zsh" ]]; then
+  source "$RCDIR/submodules/zsh-history-substring-search.git/zsh-history-substring-search.zsh"
+  [[ -n "${terminfo[kcuu1]}" ]] && bindkey "${terminfo[kcuu1]}" history-substring-search-up
+  [[ -n "${terminfo[kcud1]}" ]] && bindkey "${terminfo[kcud1]}" history-substring-search-down
+  bindkey '^[[A' history-substring-search-up
+  bindkey '^[[B' history-substring-search-down
+  bindkey '^[OA' history-substring-search-up
+  bindkey '^[OB' history-substring-search-down
+  bindkey -M vicmd 'k' history-substring-search-up
+  bindkey -M vicmd 'j' history-substring-search-down
+fi
