@@ -294,7 +294,7 @@ let g:lightline = {
   \ 'subseparator': { 'left': '|', 'right': '|' },
   \ }
 
-" Fuzzy search mappings (deferred to VimEnter so plugins are loaded)
+" Fuzzy search mappings (fallbacks immediately; upgraded on VimEnter once fzf.vim loads)
 function! s:SetupFzfMaps() abort
   if exists(':Files') == 2
     nnoremap <Leader>b :Buffers<CR>
@@ -305,6 +305,7 @@ function! s:SetupFzfMaps() abort
     nnoremap <C-p> :Explore<CR>
   endif
 endfunction
+call s:SetupFzfMaps()
 
 " Core autocommands
 augroup rc_defaults
