@@ -1,24 +1,37 @@
+setlocal makeprg=pdflatex\ -file-line-error\ -interaction\ nonstopmode\ %
 
-setlocal makeprg=pdflatex\ -file-line-error\ -interaction\ nonstopmode\ % 
+function! s:QfPDFOpen() abort
+  if &filetype !=# 'tex'
+    return
+  endif
 
+  let l:pdf = shellescape(expand('%:p:r') . '.pdf')
+  if has('mac') && executable('open')
+    let l:openpdf = '!open ' . l:pdf
+  elseif executable('xdg-open')
+    let l:openpdf = '!xdg-open ' . l:pdf
+  elseif executable('gnome-open')
+    let l:openpdf = '!gnome-open ' . l:pdf
+  else
+    execute 'cwindow'
+    return
+  endif
 
-function! s:QfPDFOpen() 
-   let qflist = getqflist() 
-   let openpdfname = "!open " . expand("%:t:r") . ".pdf" 
-   if executable("gnome-open")  
-    openpdfname = "!gnome-open " . expand("%:t:r") . ".pdf" 
-   endif
-   let dontopen = 0 
-   for i in qflist 
-       if i.valid != 0 
-           let dontopen = 1 
-       endif 
-   endfor 
-   if dontopen == 0 
-       silent execute openpdfname 
-   endif 
-   execute ":cwindow" 
-endfunction 
+  let l:has_error = 0
+  for l:item in getqflist()
+    if l:item.valid != 0
+      let l:has_error = 1
+      break
+    endif
+  endfor
 
-au QuickfixCmdPost make call s:QfPDFOpen() 
+  if !l:has_error
+    silent execute l:openpdf
+  endif
+  execute 'cwindow'
+endfunction
 
+augroup rc_tex_pdf
+  autocmd!
+  autocmd QuickfixCmdPost make call s:QfPDFOpen()
+augroup END
