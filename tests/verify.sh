@@ -48,7 +48,7 @@ else
 fi
 
 # Verify no hardcoded user/host-specific paths in tracked files
-BAD_PATHS="$(git -C "$RC_DIR" ls-files | xargs -I{} grep -nHE '(/home/zach|/hp/cache)' "${RC_DIR}/{}" 2>/dev/null || true)"
+BAD_PATHS="$(git -C "$RC_DIR" ls-files -- ':!tests/verify.sh' | xargs -I{} grep -nHE '(/home/zach|/hp/cache)' "${RC_DIR}/{}" 2>/dev/null || true)"
 if [ -z "$BAD_PATHS" ]; then
   pass "no hardcoded host paths in tracked files"
 else
